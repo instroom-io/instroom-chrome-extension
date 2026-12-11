@@ -23,8 +23,26 @@ function waitForElement(selector, fallbackSelector, timeoutMs = 3000) {
   });
 }
 
+const SIDEBAR_ID = "instroom-sidebar-frame";
+// Origin of the extension's own pages, e.g. "chrome-extension://<id>"
+const EXTENSION_ORIGIN = new URL(chrome.runtime.getURL("")).origin;
+
+// Send a message only to the extension's sidebar iframe, never to whatever
+// page the frame might have been navigated to.
+function postToSidebar(msg) {
+  const iframe = document.getElementById(SIDEBAR_ID);
+  if (iframe && iframe.contentWindow) {
+    iframe.contentWindow.postMessage(msg, EXTENSION_ORIGIN);
+  }
+}
+
 // Keep this listener for communication with the sidebar iframe
 chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
+    if (request.message === "toggle_sidebar") {
+      if (document.getElementById(SIDEBAR_ID)) closeSidebar();
+      else showSidebar();
+      return;
+    }
     if (request.message === "get_profile_url") {
       (async () => {
         const isTikTok = window.location.hostname.includes("tiktok.com");
@@ -39,10 +57,7 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
         chrome.runtime.sendMessage(msg);
 
         // Also forward to iframe immediately so it can show the username/pic while loading
-        const iframe = document.getElementById("instroom-sidebar-frame");
-        if (iframe) {
-            iframe.contentWindow.postMessage(msg, "*");
-        }
+        postToSidebar(msg);
         sendResponse({ success: true });
       })();
       return true; // Indicates that the response is sent asynchronously
@@ -62,46 +77,48 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
     ];
 
     if (forwardMessages.includes(request.message)) {
-        const iframe = document.getElementById("instroom-sidebar-frame");
-        if (iframe) {
-            iframe.contentWindow.postMessage(request, "*");
+        // Drop results for a profile the user has already navigated away from.
+        if (request.requestedUsername) {
+          const current = (getUsernameFromUrl() || "").toLowerCase();
+          if (current !== request.requestedUsername.toLowerCase()) return;
         }
+        postToSidebar(request);
     }
   });
 
   window.addEventListener("message", (event) => {
+    const iframe = document.getElementById(SIDEBAR_ID);
+    // Only accept resize requests from our own sidebar iframe.
+    if (!iframe || event.source !== iframe.contentWindow || event.origin !== EXTENSION_ORIGIN) return;
     if (event.data && event.data.type === "resize_sidebar") {
-      const iframe = document.getElementById("instroom-sidebar-frame");
-      if (iframe) {
-        iframe.style.height = event.data.height + "px";
-        if (event.data.width) {
-          // Cap to real page viewport (window here is the page, not the iframe)
-          const maxW = window.innerWidth - 30;
-          iframe.style.width = Math.min(event.data.width, maxW) + "px";
-        }
+      const height = Number(event.data.height);
+      if (Number.isFinite(height) && height > 0) iframe.style.height = height + "px";
+      const width = Number(event.data.width);
+      if (Number.isFinite(width) && width > 0) {
+        // Cap to real page viewport (window here is the page, not the iframe)
+        const maxW = window.innerWidth - 30;
+        iframe.style.width = Math.min(width, maxW) + "px";
       }
     }
   });
 
   function closeSidebar() {
-    const iframeId = "instroom-sidebar-frame";
-    const existingIframe = document.getElementById(iframeId);
+    const existingIframe = document.getElementById(SIDEBAR_ID);
     if (existingIframe) {
       existingIframe.remove();
     }
   }
 
   function showSidebar() {
-    const iframeId = "instroom-sidebar-frame";
-    let iframe = document.getElementById(iframeId);
+    let iframe = document.getElementById(SIDEBAR_ID);
 
     if (iframe) {
         // If it exists, refresh it via message
-        iframe.contentWindow.postMessage({ type: "refresh_sidebar" }, "*");
+        postToSidebar({ type: "refresh_sidebar" });
     } else {
         // If it doesn't exist, create it
         iframe = document.createElement("iframe");
-        iframe.id = iframeId;
+        iframe.id = SIDEBAR_ID;
         iframe.src = chrome.runtime.getURL("instroom.html");
         iframe.setAttribute("allowtransparency", "true");
         iframe.style.cssText = `
