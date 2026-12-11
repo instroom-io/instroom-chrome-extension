@@ -2,13 +2,8 @@
 <html>
   <head>
     <title>Instroom.io</title>
+    <meta charset="utf-8" />
     <link rel="stylesheet" href="instroom.css" />
-
-    <!-- Bootstrap for tooltips (optional) -->
-    <link
-      href="bootstrap.min.css"
-      rel="stylesheet"
-    />
 
     <style>
       .title, .username {
@@ -27,6 +22,15 @@
         </button>
       </div>
 
+      <!-- Error -->
+      <div id="error" class="error" style="display: none;"></div>
+
+      <!-- Monthly limit reached -->
+      <div id="limit-message" class="no-credits-message" style="display: none;">
+        <p>You've reached your monthly credit limit. To continue using all features, please upgrade your plan:</p>
+        <a href="https://instroom-landing-page.vercel.app/" target="_blank" rel="noopener noreferrer">Subscribe</a>
+      </div>
+
       <!-- Initial state with Fetch button -->
       <div id="initial-state" style="display: block;">
         <p class="initial-text">Click the button to analyze this profile's insights and consume one credit.</p>
@@ -39,9 +43,6 @@
         Fetching influencer insights<br>
         This will only take a moment.
       </div>
-
-      <!-- Error -->
-      <div id="error" class="error" style="display: none;"></div>
 
       <!-- Data -->
       <div id="profile-data" style="display: none">
@@ -73,7 +74,7 @@
           <div class="metric-item">
             <span class="metric-label">
               Engagement Rate
-              <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" class="bi bi-info-circle ms-1" viewBox="0 0 16 16" data-bs-toggle="tooltip" title="Engagement Rate = (Total interactions ÷ Followers) × 100">
+              <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" class="bi bi-info-circle ms-1" viewBox="0 0 16 16" title="Engagement Rate = (Total interactions ÷ Followers) × 100">
                 <path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14zm0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16z"/>
                 <path d="m8.93 6.588-2.29.287-.082.38.45.083c.294.07.352.176.288.469l-.738 3.468c-.194.897.105 1.319.808 1.319.545 0 1.178-.252 1.465-.598l.088-.416c-.2.176-.492.246-.686.246-.275 0-.375-.193-.304-.533L8.93 6.588zM9 4.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0z"/>
               </svg>
@@ -84,7 +85,7 @@
           <div class="metric-item">
             <span class="metric-label">
               Avg. Likes
-              <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" class="bi bi-info-circle ms-1" viewBox="0 0 16 16" data-bs-toggle="tooltip" title="Average likes on recent posts.">
+              <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" class="bi bi-info-circle ms-1" viewBox="0 0 16 16" title="Average likes on recent posts.">
                 <path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14zm0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16z"/>
                 <path d="m8.93 6.588-2.29.287-.082.38.45.083c.294.07.352.176.288.469l-.738 3.468c-.194.897.105 1.319.808 1.319.545 0 1.178-.252 1.465-.598l.088-.416c-.2.176-.492.246-.686.246-.275 0-.375-.193-.304-.533L8.93 6.588zM9 4.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0z"/>
               </svg>
@@ -95,7 +96,7 @@
           <div class="metric-item">
             <span class="metric-label">
               Avg. Comments
-              <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" class="bi bi-info-circle ms-1" viewBox="0 0 16 16" data-bs-toggle="tooltip" title="Average comments on recent posts.">
+              <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" class="bi bi-info-circle ms-1" viewBox="0 0 16 16" title="Average comments on recent posts.">
                 <path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14zm0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16z"/>
                 <path d="m8.93 6.588-2.29.287-.082.38.45.083c.294.07.352.176.288.469l-.738 3.468c-.194.897.105 1.319.808 1.319.545 0 1.178-.252 1.465-.598l.088-.416c-.2.176-.492.246-.686.246-.275 0-.375-.193-.304-.533L8.93 6.588zM9 4.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0z"/>
               </svg>
@@ -106,7 +107,7 @@
           <div class="metric-item">
             <span class="metric-label">
               Avg. Video Views
-              <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" class="bi bi-info-circle ms-1" viewBox="0 0 16 16" data-bs-toggle="tooltip" title="Average Reel/Video views.">
+              <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" class="bi bi-info-circle ms-1" viewBox="0 0 16 16" title="Average Reel/Video views.">
                 <path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14zm0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16z"/>
                 <path d="m8.93 6.588-2.29.287-.082.38.45.083c.294.07.352.176.288.469l-.738 3.468c-.194.897.105 1.319.808 1.319.545 0 1.178-.252 1.465-.598l.088-.416c-.2.176-.492.246-.686.246-.275 0-.375-.193-.304-.533L8.93 6.588zM9 4.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0z"/>
               </svg>
@@ -119,21 +120,42 @@
             <span class="metric-value highlight" id="country"></span>
           </div>
 
-          <div class="metric-item">
-            <span class="metric-label">Remaining Credits</span>
-            <div class="credits">
-              <span class="metric-value highlight" id="remaining-credits"></span>
-              <span class="metric-separator separator-green">/</span>
-              <span class="metric-value highlight" id="total-credits">1000</span>
-            </div>
-          </div>
+        </div>
+      </div>
 
+      <!-- Add to Instroom list (connected + profile analyzed) -->
+      <div id="add-section" class="add-section" style="display: none;">
+        <label class="add-label" for="workspace-select">Add to workspace</label>
+        <div class="add-row">
+          <select id="workspace-select" class="workspace-select"></select>
+          <button id="add-to-list-btn" class="add-btn">Add to list</button>
+        </div>
+        <div id="add-status" class="add-status" style="display: none;"></div>
+      </div>
+
+      <!-- Instroom app connection -->
+      <div id="account-bar" class="account-bar">
+        <div id="account-disconnected" class="account-row" style="display: none;">
+          <span class="account-text">Connect to add influencers to your Instroom lists.</span>
+          <button id="connect-btn" class="account-btn">Connect</button>
+        </div>
+        <div id="account-connected" class="account-row" style="display: none;">
+          <span class="account-text">Connected as <strong id="account-email"></strong></span>
+          <button id="disconnect-btn" class="account-link" title="Disconnect this extension from Instroom">Disconnect</button>
+        </div>
+      </div>
+
+      <!-- Credits: always visible -->
+      <div class="metric-item credits-footer">
+        <span class="metric-label">Remaining Credits</span>
+        <div class="credits">
+          <span class="metric-value highlight" id="remaining-credits"></span>
+          <span class="metric-separator separator-green">/</span>
+          <span class="metric-value highlight" id="total-credits">1000</span>
         </div>
       </div>
     </div>
 
-    <!-- Bootstrap tooltips -->
-    <script src="bootstrap.bundle.min.js"></script>
     <script src="instroom.js"></script>
 
   </body>

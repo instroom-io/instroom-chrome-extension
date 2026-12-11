@@ -13,6 +13,9 @@
     "host_permissions": [
       "https://api.instroom.io/*",
       "https://apiinstroom-production.up.railway.app/*",
+      "https://instroom.io/*",
+      "https://staging-instroom.vercel.app/*",
+      "http://localhost:3000/*",
       "https://*.cdninstagram.com/*",
       "https://*.fbcdn.net/*",
       "https://*.tiktokcdn.com/*",
@@ -27,22 +30,19 @@
         "128": "images/Instroom Logo 128x128.png"
       }
     },
+    "externally_connectable": {
+      "matches": ["https://instroom.io/*", "https://staging-instroom.vercel.app/*", "http://localhost:3000/*"]
+    },
     "background": {
       "service_worker": "background.js"
-    },
-    "declarative_net_request": {
-      "rule_resources": [
-        {
-          "id": "ruleset_1",
-          "enabled": true,
-          "path": "rules_1.json"
-        }
-      ]
     },
     "web_accessible_resources": [
       {
         "resources": ["instroom.html", "instroom.css", "instroom.js", "images/*"],
-        "matches": ["<all_urls>"]
+        "matches": [
+          "https://www.instagram.com/*",
+          "https://www.tiktok.com/*"
+        ]
       }
     ],
     "icons": {
