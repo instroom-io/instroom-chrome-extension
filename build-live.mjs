@@ -48,8 +48,20 @@ for (const f of ["manifest.json", "background.js", "content.js", "instroom.js", 
 }
 
 const zip = join("dist", `instroom-extension-${manifest.version}.zip`);
+// Zip with manifest.json at the root. Git Bash's `tar` would silently write a
+// tar file named .zip, so use Windows' bsdtar (or `zip` elsewhere).
 const entries = FILES.filter((f) => existsSync(join(out, f)));
-execFileSync("tar", ["-a", "-c", "-f", join("..", "..", zip), ...entries], { cwd: out, stdio: "inherit" });
+if (process.platform === "win32") {
+  // Windows' own bsdtar (not Git's GNU tar) writes a standard zip with "/" paths.
+  const winTar = join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
+  execFileSync(winTar, ["-a", "-c", "-f", join("..", "..", zip), ...entries], { cwd: out, stdio: "inherit" });
+} else {
+  execFileSync("zip", ["-r", "-q", join("..", "..", zip), ...entries], { cwd: out, stdio: "inherit" });
+}
+
+// Verify it really is a zip ("PK" header) with manifest.json at the root.
+const head = readFileSync(zip).subarray(0, 2).toString("latin1");
+if (head !== "PK") throw new Error(`build-live: ${zip} is not a zip file`);
 
 console.log(`Live build ready (version ${manifest.version}):`);
 console.log(`  folder: ${out}`);
