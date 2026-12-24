@@ -356,9 +356,8 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 // Origins allowed to hand us a token. Must match manifest
 // externally_connectable.matches and host_permissions.
 const APP_ORIGINS = ["https://instroom.io", "https://staging-instroom.vercel.app", "http://localhost:3000"];
-// Where "Connect" sends the user. Staging while the feature is being tested;
-// switch to "https://instroom.io" (and drop staging/localhost above and in
-// manifest.json) before publishing to the Chrome Web Store.
+// Where "Connect" sends the user. This folder is the STAGING build; run
+// `node build-live.mjs` to make the store build, which uses instroom.io only.
 const DEFAULT_APP_ORIGIN = "https://staging-instroom.vercel.app";
 const AUTH_KEY = "instroomAuth";
 
