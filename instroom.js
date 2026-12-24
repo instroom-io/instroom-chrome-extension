@@ -1,5 +1,4 @@
 // instroom.js
-const MAX_USAGE = 1000;
 // The sidebar is only embedded by the content script on these sites.
 const ALLOWED_PARENT_ORIGINS = ["https://www.instagram.com", "https://www.tiktok.com"];
 
@@ -18,6 +17,11 @@ document.addEventListener("DOMContentLoaded", () => {
   const averageCommentsSpan = document.getElementById("average-comments");
   const averageReelPlaysSpan = document.getElementById("average-reel-plays");
   const remainingCreditsSpan = document.getElementById("remaining-credits");
+  const totalCreditsSpan = document.getElementById("total-credits");
+  const creditsSeparator = document.getElementById("credits-separator");
+  const creditsAction = document.getElementById("credits-action");
+  const limitText = document.getElementById("limit-text");
+  let creditsActionPath = null;
   const profilePicImg = document.getElementById("profile-pic");
   const fetchDataBtn = document.getElementById("fetch-data-btn");
 
@@ -36,14 +40,29 @@ document.addEventListener("DOMContentLoaded", () => {
     return value === undefined || value === null || value === "" ? "N/A" : String(value);
   }
 
-  function loadRemainingCredits() {
-    chrome.storage.local.get(["usageCount", "lastReset"], (result) => {
-      let usageCount = result.usageCount || 0;
-      const currentMonth = new Date().toISOString().slice(0, 7);
-      if (result.lastReset !== currentMonth) usageCount = 0;
-      remainingCreditsSpan.textContent = Math.max(0, MAX_USAGE - usageCount);
+  // The server counts credits; this only shows its answer.
+  function renderCredits(credits) {
+    const unlimited = !!credits && credits.limit === null;
+    remainingCreditsSpan.textContent = !credits ? "–" : unlimited ? "Unlimited" : credits.remaining;
+    totalCreditsSpan.textContent = credits && !unlimited ? credits.limit : "";
+    creditsSeparator.style.display = credits && !unlimited ? "" : "none";
+    const action = credits && credits.action;
+    creditsActionPath = action ? action.path : null;
+    creditsAction.textContent = action ? action.label : "";
+    creditsAction.style.display = action ? "block" : "none";
+  }
+
+  function loadCredits() {
+    chrome.runtime.sendMessage({ message: "instroom_get_credits" }, (res) => {
+      if (chrome.runtime.lastError || !res) return;
+      renderCredits(res.ok && res.data ? res.data.credits : null);
     });
   }
+
+  creditsAction.addEventListener("click", () => {
+    if (!creditsActionPath) return;
+    chrome.runtime.sendMessage({ message: "instroom_open_app", path: creditsActionPath }, () => { chrome.runtime.lastError; });
+  });
 
   // Show exactly one of the main panels.
   function showState(state) {
@@ -117,7 +136,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (request.type === "refresh_sidebar") {
       showState("initial");
-      loadRemainingCredits();
+      loadCredits();
+      recheckWorkspaces();
 
     } else if (request.message === "instagram_data" || request.message === "tiktok_data") {
       if (!request.data) return;
@@ -136,12 +156,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
     } else if (request.message === "usage_limit_reached") {
       showState("limit");
-      displayError(request.error || "You have reached your monthly usage limit.");
-      remainingCreditsSpan.textContent = 0;
+      limitText.textContent = request.error || "You're out of credits.";
 
-    } else if (request.message === "remaining_credits") {
-      const remaining = Number(request.remaining);
-      if (Number.isFinite(remaining)) remainingCreditsSpan.textContent = remaining;
+    } else if (request.message === "credits") {
+      if (request.credits) renderCredits(request.credits);
     }
   });
 
@@ -202,7 +220,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // Connecting happens in another tab; update as soon as the token lands.
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && changes.instroomAuth) loadConnection();
+    if (area === "local" && changes.instroomAuth) {
+      loadConnection();
+      loadCredits();
+      // Signing in can bring new credits: offer Analyze again.
+      if (limitMessageDiv.style.display !== "none") showState("initial");
+    }
   });
 
   loadConnection();
@@ -214,7 +237,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const addStatus = document.getElementById("add-status");
   const WORKSPACE_KEY = "instroomWorkspaceId";
   const BLOCKED_LABELS = {
-    upgrade_required: "upgrade needed",
+    upgrade_required: "no active plan",
     no_permission: "view only",
     workspace_inactive: "unavailable",
   };
@@ -287,7 +310,7 @@ document.addEventListener("DOMContentLoaded", () => {
         opt.value = "";
         workspaceSelect.appendChild(opt);
         resetButton(false);
-        setStatus("warn", "You're not in any Instroom workspace yet.");
+        setStatus("warn", "You need a workspace to save creators.", { text: "Create one free", path: "/onboarding" });
         return;
       }
       for (const w of workspaces) {
@@ -306,6 +329,14 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
+  // A workspace created in another tab shows up without reloading the page.
+  function recheckWorkspaces() {
+    if (connection && connection.connected && workspaces.length === 0) loadWorkspaces();
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) recheckWorkspaces();
+  });
+
   function explain(res) {
     const data = (res && res.data) || {};
     if (res && res.status === 401) return ["error", "Your Instroom connection ended. Click Connect to sign in again."];
@@ -317,7 +348,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function upgradeLink(code) {
     const w = selectedWorkspace();
-    return code === "upgrade_required" && w && w.is_owner
+    const canUpgrade = code === "upgrade_required" || (code === "limit_reached" && w && !w.is_paid);
+    return canUpgrade && w && w.is_owner
       ? { text: "Upgrade", path: "/dashboard/settings/billing" }
       : null;
   }
@@ -386,7 +418,8 @@ document.addEventListener("DOMContentLoaded", () => {
     );
   });
 
-  loadRemainingCredits();
+  renderCredits(null);
+  loadCredits();
 
   const resizeObserver = new ResizeObserver(() => { sendResize(); });
   resizeObserver.observe(document.body);

@@ -355,12 +355,18 @@ body { width: 100%; }
     border-top: 1px solid var(--border);
     border-bottom: none;
 }
+.credits-action {
+    display: block;
+    width: 100%;
+    margin-top: 10px;
+}
 .popup-container.minimized .credits-footer,
+.popup-container.minimized .credits-action,
 .popup-container.minimized .no-credits-message {
     display: none !important;
 }
 
-/* Monthly limit reached */
+/* Out of credits */
 .no-credits-message {
     text-align: center;
     font-size: 12px;
