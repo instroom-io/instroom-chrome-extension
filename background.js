@@ -1,8 +1,4 @@
 // background.js
-const PRIMARY_HOST = "https://api.instroom.io";
-const FALLBACK_HOST = "https://apiinstroom-production.up.railway.app";
-const API_HOSTS = [PRIMARY_HOST, FALLBACK_HOST];
-const MAX_USAGE = 1000;
 
 // --- IMAGE HEADER RULE ---
 // Instagram/TikTok CDNs send Cross-Origin-Resource-Policy, which blocks the
@@ -55,25 +51,25 @@ chrome.action.onClicked.addListener((tab) => {
 });
 
 // --- CREDITS ---
-// NOTE: this counter lives in chrome.storage.local and can be reset by the
-// user. If the limit matters, the API must enforce it server-side too.
+// Credits are counted by the Instroom server. Without an account they belong
+// to this install; after Connect they belong to the signed-in user.
 
-function currentMonth() {
-  return new Date().toISOString().slice(0, 7);
-}
+const INSTALL_KEY = "instroomInstallId";
+let installIdPromise = null;
 
-async function getUsage() {
-  const result = await chrome.storage.local.get(["usageCount", "lastReset"]);
-  const month = currentMonth();
-  if (result.lastReset !== month) {
-    await chrome.storage.local.set({ usageCount: 0, lastReset: month });
-    return 0;
-  }
-  return result.usageCount || 0;
-}
-
-async function setUsage(usageCount) {
-  await chrome.storage.local.set({ usageCount, lastReset: currentMonth() });
+function getInstallId() {
+  // One shared promise, so two calls on first run can't make two ids.
+  installIdPromise ||= (async () => {
+    const { [INSTALL_KEY]: saved } = await chrome.storage.local.get(INSTALL_KEY);
+    if (saved) return saved;
+    const id = crypto.randomUUID();
+    await chrome.storage.local.set({ [INSTALL_KEY]: id });
+    return id;
+  })().catch((err) => {
+    installIdPromise = null;
+    throw err;
+  });
+  return installIdPromise;
 }
 
 function sendToTab(tabId, msg) {
@@ -107,32 +103,30 @@ async function handleProfileRequest(request, tabId) {
     return { error: "Invalid profile URL" };
   }
 
-  const usageCount = await getUsage();
-  if (usageCount >= MAX_USAGE) {
+  const platform = isTikTok ? "tiktok" : "instagram";
+  // The server allows 25s for the lookup itself.
+  const res = await appFetch("/api/extension/lookup", {
+    method: "POST",
+    body: JSON.stringify({ platform, handle: username }),
+    anonymous: true,
+    timeoutMs: 40000,
+  });
+  const { profile, credits, code, error } = res.data || {};
+  if (credits) sendToTab(tabId, { message: "credits", credits });
+
+  if (!res.ok || !profile) {
+    const outOfCredits = ["credits_exhausted", "signup_required", "signin_required"].includes(code);
     sendToTab(tabId, {
-      message: "usage_limit_reached",
-      error: "You have reached your monthly usage limit.",
-      remaining: 0,
+      message: outOfCredits ? "usage_limit_reached" : errorMessage,
+      requestedUsername: username,
+      error: error || "Couldn't check this profile. Please try again.",
     });
-    return { error: "Usage limit reached" };
+    return { error: code || "lookup_failed" };
   }
 
-  // Reserve the credit up front so parallel requests can't overspend.
-  await setUsage(usageCount + 1);
-  sendToTab(tabId, { message: "remaining_credits", remaining: MAX_USAGE - usageCount - 1 });
-
-  const ok = isTikTok
-    ? await fetchTikTokData(username, tabId)
-    : await fetchInstagramData(username, request.profilePicUrl, tabId);
-
-  if (!ok) {
-    // Refund the credit when the lookup failed.
-    const latest = await getUsage();
-    const refunded = Math.max(0, latest - 1);
-    await setUsage(refunded);
-    sendToTab(tabId, { message: "remaining_credits", remaining: MAX_USAGE - refunded });
-  }
-  return { success: ok };
+  if (isTikTok) await showTikTokData(profile, username, tabId);
+  else await showInstagramData(profile, username, request.profilePicUrl, tabId);
+  return { success: true };
 }
 
 function extractUsernameFromUrl(profileUrl) {
@@ -163,133 +157,68 @@ function orNA(value) {
   return value === undefined || value === null || value === "" ? "N/A" : value;
 }
 
-async function fetchWithTimeout(url, timeoutMs = 10000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-// Try the primary API host first; on network/connection failure or 5xx, fall
-// back to the Railway host so the extension keeps working when the custom
-// domain is down.
-async function fetchApiWithFallback(path, timeoutMs = 10000) {
-  let lastError;
-  for (let i = 0; i < API_HOSTS.length; i++) {
-    const host = API_HOSTS[i];
-    const url = `${host}${path}`;
-    try {
-      const response = await fetchWithTimeout(url, timeoutMs);
-      if (response.ok) return response;
-      if (response.status >= 500 && i < API_HOSTS.length - 1) {
-        lastError = new Error(`Status ${response.status} from ${host}`);
-        console.warn(`Primary host ${host} returned ${response.status}, trying fallback.`);
-        continue;
-      }
-      return response;
-    } catch (err) {
-      lastError = err;
-      console.warn(`Request to ${host} failed (${err && err.message}); trying next host.`);
-    }
-  }
-  throw lastError || new Error("All API hosts failed");
-}
-
 // --- INSTAGRAM ---
 
-async function fetchInstagramData(username, directProfilePicUrl, tabId) {
-  try {
-    const response = await fetchApiWithFallback(`/v2/${encodeURIComponent(username)}/instagram`);
-    if (!response.ok) throw new Error(`Status ${response.status}`);
-    const result = await response.json();
-
-    sendToTab(tabId, {
-      message: "instagram_data",
-      requestedUsername: username,
-      data: {
-        username: result.username || username,
-        email: result.email || "email not available",
-        followers_count: parseCount(result.followers),
-        location: result.location || "N/A",
-        profilePicUrl: directProfilePicUrl || result.photo || null,
-        engagement_rate: orNA(result.engagement_rate),
-        avg_likes: orNA(result.avg_likes),
-        avg_comments: orNA(result.avg_comments),
-        avg_video_views: orNA(result.avg_video_views),
-      },
-    });
-    await rememberProfile(tabId, {
-      platform: "instagram",
-      handle: result.username || username,
-      email: result.email,
-      location: result.location,
-      profile_image_url: directProfilePicUrl || result.photo,
-      follower_count: parseCount(result.followers),
-      engagement_rate: parseRate(result.engagement_rate),
-      avg_likes: parseCount(result.avg_likes),
-      avg_comments: parseCount(result.avg_comments),
-      avg_views: parseCount(result.avg_video_views),
-    });
-    return true;
-  } catch (error) {
-    console.error("Error fetching Instagram data:", error);
-    sendToTab(tabId, {
-      message: "instagram_data_error",
-      requestedUsername: username,
-      error: "Failed to fetch Instagram data. Your credit was not used.",
-    });
-    return false;
-  }
+async function showInstagramData(result, username, directProfilePicUrl, tabId) {
+  sendToTab(tabId, {
+    message: "instagram_data",
+    requestedUsername: username,
+    data: {
+      username: result.username || username,
+      email: result.email || "email not available",
+      followers_count: parseCount(result.followers),
+      location: result.location || "N/A",
+      profilePicUrl: directProfilePicUrl || result.photo || null,
+      engagement_rate: orNA(result.engagement_rate),
+      avg_likes: orNA(result.avg_likes),
+      avg_comments: orNA(result.avg_comments),
+      avg_video_views: orNA(result.avg_video_views),
+    },
+  });
+  await rememberProfile(tabId, {
+    platform: "instagram",
+    handle: result.username || username,
+    email: result.email,
+    location: result.location,
+    profile_image_url: directProfilePicUrl || result.photo,
+    follower_count: parseCount(result.followers),
+    engagement_rate: parseRate(result.engagement_rate),
+    avg_likes: parseCount(result.avg_likes),
+    avg_comments: parseCount(result.avg_comments),
+    avg_views: parseCount(result.avg_video_views),
+  });
 }
 
 // --- TIKTOK ---
 
-async function fetchTikTokData(username, tabId) {
-  try {
-    const response = await fetchApiWithFallback(`/${encodeURIComponent(username)}/tiktok`);
-    if (!response.ok) throw new Error(`Status ${response.status}`);
-    const result = await response.json();
-
-    sendToTab(tabId, {
-      message: "tiktok_data",
-      requestedUsername: username,
-      data: {
-        username: (result.username || username).replace(/^@/, ""),
-        email: result.email || "email not available",
-        followers_count: parseCount(result.followers),
-        location: result.country || "N/A",
-        profilePicUrl: result.avatar || null,
-        engagement_rate: orNA(result.engagement_rate),
-        avg_likes: orNA(result.avg_hearts),
-        avg_comments: orNA(result.avg_comments),
-        avg_video_views: orNA(result.avg_views),
-      },
-    });
-    await rememberProfile(tabId, {
-      platform: "tiktok",
-      handle: (result.username || username).replace(/^@/, ""),
-      email: result.email,
-      location: result.country,
-      profile_image_url: result.avatar,
-      follower_count: parseCount(result.followers),
-      engagement_rate: parseRate(result.engagement_rate),
-      avg_likes: parseCount(result.avg_hearts),
-      avg_comments: parseCount(result.avg_comments),
-      avg_views: parseCount(result.avg_views),
-    });
-    return true;
-  } catch (error) {
-    console.error("Error fetching TikTok data:", error);
-    sendToTab(tabId, {
-      message: "tiktok_data_error",
-      requestedUsername: username,
-      error: "Failed to fetch TikTok data. Your credit was not used.",
-    });
-    return false;
-  }
+async function showTikTokData(result, username, tabId) {
+  sendToTab(tabId, {
+    message: "tiktok_data",
+    requestedUsername: username,
+    data: {
+      username: (result.username || username).replace(/^@/, ""),
+      email: result.email || "email not available",
+      followers_count: parseCount(result.followers),
+      location: result.country || "N/A",
+      profilePicUrl: result.avatar || null,
+      engagement_rate: orNA(result.engagement_rate),
+      avg_likes: orNA(result.avg_hearts),
+      avg_comments: orNA(result.avg_comments),
+      avg_video_views: orNA(result.avg_views),
+    },
+  });
+  await rememberProfile(tabId, {
+    platform: "tiktok",
+    handle: (result.username || username).replace(/^@/, ""),
+    email: result.email,
+    location: result.country,
+    profile_image_url: result.avatar,
+    follower_count: parseCount(result.followers),
+    engagement_rate: parseRate(result.engagement_rate),
+    avg_likes: parseCount(result.avg_hearts),
+    avg_comments: parseCount(result.avg_comments),
+    avg_views: parseCount(result.avg_views),
+  });
 }
 
 // --- LAST ANALYZED PROFILE (per tab) ---
@@ -375,26 +304,29 @@ function appOrigin(auth) {
   return auth && APP_ORIGINS.includes(auth.app_origin) ? auth.app_origin : DEFAULT_APP_ORIGIN;
 }
 
-// Call the Instroom app as the connected user. A 401 means the token was
+// Call the Instroom app as the connected user. `anonymous: true` also allows
+// the call without an account, identified by this install. A 401 means the token was
 // revoked or expired: forget it so the sidebar shows "Connect" again.
 async function appFetch(path, options = {}) {
+  const { anonymous = false, timeoutMs = 15000, ...init } = options;
   const auth = await getAuth();
-  if (!auth) return { ok: false, status: 401, data: { code: "extension_unauthorized" } };
+  if (!auth && !anonymous) return { ok: false, status: 401, data: { code: "extension_unauthorized" } };
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(`${appOrigin(auth)}${path}`, {
-      ...options,
+      ...init,
       signal: controller.signal,
       headers: {
-        ...(options.headers || {}),
-        Authorization: `Bearer ${auth.token}`,
-        ...(options.body ? { "Content-Type": "application/json" } : {}),
+        ...(init.headers || {}),
+        ...(anonymous ? { "X-Instroom-Install": await getInstallId() } : {}),
+        ...(auth ? { Authorization: `Bearer ${auth.token}` } : {}),
+        ...(init.body ? { "Content-Type": "application/json" } : {}),
       },
     });
     const data = await res.json().catch(() => ({}));
-    if (res.status === 401) await chrome.storage.local.remove(AUTH_KEY);
+    if (auth && res.status === 401) await chrome.storage.local.remove(AUTH_KEY);
     return { ok: res.ok, status: res.status, data };
   } catch (err) {
     return { ok: false, status: 0, data: { error: "Couldn't reach Instroom. Check your connection." } };
@@ -464,6 +396,18 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         .catch(() => {})
         .finally(() => chrome.storage.local.remove(AUTH_KEY).then(() => sendResponse({ ok: true })));
       return true;
+
+    case "instroom_get_credits":
+      appFetch("/api/extension/credits", { anonymous: true }).then(sendResponse);
+      return true;
+
+    case "instroom_open_app":
+      // Only pages this extension links to, always on the Instroom app.
+      if (["/signup?next=/extension/connect", "/extension/connect", "/extension/pro"].includes(request.path)) {
+        getAuth().then((auth) => chrome.tabs.create({ url: appOrigin(auth) + request.path }));
+      }
+      sendResponse({ ok: true });
+      return;
 
     case "instroom_get_workspaces":
       appFetch("/api/extension/me").then(sendResponse);

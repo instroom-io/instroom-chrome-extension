@@ -73,7 +73,7 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
     const forwardMessages = [
         "instagram_data", "instagram_data_error",
         "tiktok_data", "tiktok_data_error",
-        "usage_limit_reached", "remaining_credits"
+        "usage_limit_reached", "credits"
     ];
 
     if (forwardMessages.includes(request.message)) {

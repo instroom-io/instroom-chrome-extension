@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "Instroom — Instagram & TikTok Influencer Analytics",
-    "version": "1.3",
+    "version": "1.5",
     "description": "Get instant stats on any Instagram or TikTok profile",
     "permissions": [
       "activeTab",
@@ -11,8 +11,6 @@
       "declarativeNetRequestWithHostAccess"
     ],
     "host_permissions": [
-      "https://api.instroom.io/*",
-      "https://apiinstroom-production.up.railway.app/*",
       "https://instroom.io/*",
       "https://staging-instroom.vercel.app/*",
       "http://localhost:3000/*",

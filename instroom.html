@@ -25,10 +25,9 @@
       <!-- Error -->
       <div id="error" class="error" style="display: none;"></div>
 
-      <!-- Monthly limit reached -->
+      <!-- Out of credits; the button under the counter says what to do next -->
       <div id="limit-message" class="no-credits-message" style="display: none;">
-        <p>You've reached your monthly credit limit. To continue using all features, please upgrade your plan:</p>
-        <a href="https://instroom-landing-page.vercel.app/" target="_blank" rel="noopener noreferrer">Subscribe</a>
+        <p id="limit-text"></p>
       </div>
 
       <!-- Initial state with Fetch button -->
@@ -150,10 +149,11 @@
         <span class="metric-label">Remaining Credits</span>
         <div class="credits">
           <span class="metric-value highlight" id="remaining-credits"></span>
-          <span class="metric-separator separator-green">/</span>
-          <span class="metric-value highlight" id="total-credits">1000</span>
+          <span class="metric-separator separator-green" id="credits-separator">/</span>
+          <span class="metric-value highlight" id="total-credits"></span>
         </div>
       </div>
+      <button id="credits-action" class="fetch-btn credits-action" style="display: none;"></button>
     </div>
 
     <script src="instroom.js"></script>
