@@ -1,7 +1,8 @@
 # instroom.io
-## Staging vs live
+## Load and release
 
-- **Staging (this folder):** load it in `chrome://extensions` → **Load unpacked**. It connects to `staging-instroom.vercel.app` (and `localhost:3000`).
-- **Live (Chrome Web Store):** run `node build-live.mjs`. It writes `dist/live/` and `dist/instroom-extension-<version>.zip`, which connect to `instroom.io` only. Bump `version` in `manifest.json` first, then upload the zip in the Chrome Web Store Developer Dashboard.
+- **Load it:** `chrome://extensions` → **Load unpacked** → this folder. It connects to `instroom.io`.
+- **Release it:** bump `version` in `manifest.json`, run `node build-live.mjs`, and upload `dist/instroom-extension-<version>.zip` in the Chrome Web Store Developer Dashboard.
+- **Test on staging:** change `DEFAULT_APP_ORIGIN` in `background.js` to `https://staging-instroom.vercel.app`. Don't commit that change; the zip always uses `instroom.io`.
 
 Each app only accepts its own extension ID, set in Vercel as `NEXT_PUBLIC_CHROME_EXTENSION_IDS`: the store ID for Production, the unpacked IDs for staging.
