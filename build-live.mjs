@@ -1,23 +1,24 @@
-// build-live.mjs — make the Chrome Web Store (live) build of the extension.
+// build-live.mjs — make the zip for the Chrome Web Store.
 //
 //   node build-live.mjs
 //
-// The repo folder itself is the STAGING build: load it unpacked and it talks
-// to staging-instroom.vercel.app (and localhost:3000 for local dev).
-// This script copies it to dist/live/, points it at https://instroom.io only,
-// and zips it as dist/instroom-extension-<version>.zip for the store upload.
+// The repo folder is the only copy of the code, and the one to load unpacked.
+// This script writes dist/instroom-extension-<version>.zip from it, with the
+// staging and localhost addresses taken out. It works in a temporary folder
+// that is deleted afterwards.
 
-import { cpSync, rmSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { cpSync, rmSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 const LIVE_ORIGIN = "https://instroom.io";
 const TEST_ORIGINS = ["https://staging-instroom.vercel.app", "http://localhost:3000"];
 const FILES = ["manifest.json", "background.js", "content.js", "instroom.html", "instroom.css", "instroom.js", "images", "LICENSE"];
 
-const out = join("dist", "live");
-rmSync("dist", { recursive: true, force: true });
-mkdirSync(out, { recursive: true });
+const out = mkdtempSync(join(tmpdir(), "instroom-extension-"));
+process.on("exit", () => rmSync(out, { recursive: true, force: true }));
+mkdirSync("dist", { recursive: true });
 for (const f of FILES) if (existsSync(f)) cpSync(f, join(out, f), { recursive: true });
 
 // manifest: drop the staging/localhost addresses.
@@ -50,19 +51,18 @@ for (const f of ["manifest.json", "background.js", "content.js", "instroom.js", 
 const zip = join("dist", `instroom-extension-${manifest.version}.zip`);
 // Zip with manifest.json at the root. Git Bash's `tar` would silently write a
 // tar file named .zip, so use Windows' bsdtar (or `zip` elsewhere).
+rmSync(zip, { force: true });
 const entries = FILES.filter((f) => existsSync(join(out, f)));
 if (process.platform === "win32") {
   // Windows' own bsdtar (not Git's GNU tar) writes a standard zip with "/" paths.
   const winTar = join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
-  execFileSync(winTar, ["-a", "-c", "-f", join("..", "..", zip), ...entries], { cwd: out, stdio: "inherit" });
+  execFileSync(winTar, ["-a", "-c", "-f", resolve(zip), ...entries], { cwd: out, stdio: "inherit" });
 } else {
-  execFileSync("zip", ["-r", "-q", join("..", "..", zip), ...entries], { cwd: out, stdio: "inherit" });
+  execFileSync("zip", ["-r", "-q", resolve(zip), ...entries], { cwd: out, stdio: "inherit" });
 }
 
 // Verify it really is a zip ("PK" header) with manifest.json at the root.
 const head = readFileSync(zip).subarray(0, 2).toString("latin1");
 if (head !== "PK") throw new Error(`build-live: ${zip} is not a zip file`);
 
-console.log(`Live build ready (version ${manifest.version}):`);
-console.log(`  folder: ${out}`);
-console.log(`  zip:    ${zip}  <- upload this to the Chrome Web Store`);
+console.log(`Ready (version ${manifest.version}): ${zip}  <- upload this to the Chrome Web Store`);
