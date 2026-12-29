@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "Instroom — Instagram & TikTok Influencer Analytics",
-    "version": "1.6",
+    "version": "1.7",
     "description": "Get instant stats on any Instagram or TikTok profile",
     "permissions": [
       "activeTab",
@@ -29,7 +29,7 @@
       }
     },
     "externally_connectable": {
-      "matches": ["https://instroom.io/*", "https://staging-instroom.vercel.app/*", "http://localhost:3000/*"]
+      "matches": ["https://instroom.io/*", "https://app.instroom.io/*", "https://staging-instroom.vercel.app/*", "http://localhost:3000/*"]
     },
     "background": {
       "service_worker": "background.js"

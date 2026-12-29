@@ -282,12 +282,19 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 // through externally_connectable (see manifest.json). The token identifies the
 // PERSON; which workspace they may add to is checked by the app on every call.
 
-// Origins allowed to hand us a token. Must match manifest
-// externally_connectable.matches and host_permissions.
+// Origins the extension calls. Must match manifest host_permissions.
 const APP_ORIGINS = ["https://instroom.io", "https://staging-instroom.vercel.app", "http://localhost:3000"];
 // Where the extension goes until it is connected. To test on staging, change
 // this to the staging origin above; build-live.mjs always packs instroom.io.
 const DEFAULT_APP_ORIGIN = "https://instroom.io";
+// The app's own address after its move (INS-166). It may hand us a token, but
+// calls and links keep going to instroom.io: /api answers there too, and pages
+// redirect. Calling it directly would need a new host permission, and Chrome
+// can disable the extension for everyone until they accept that.
+const MOVED_APP_ORIGIN = "https://app.instroom.io";
+const MOVED_APP_CALLS = "https://instroom.io";
+// Origins allowed to hand us a token. Must match manifest externally_connectable.matches.
+const CONNECT_ORIGINS = [...APP_ORIGINS, MOVED_APP_ORIGIN];
 const AUTH_KEY = "instroomAuth";
 
 async function getAuth() {
@@ -338,7 +345,7 @@ async function appFetch(path, options = {}) {
 // Token hand-off from <app>/extension/connect.
 chrome.runtime.onMessageExternal.addListener((request, sender, sendResponse) => {
   // sender.origin is set by Chrome and can't be forged by the page.
-  if (!APP_ORIGINS.includes(sender.origin)) return;
+  if (!CONNECT_ORIGINS.includes(sender.origin)) return;
   if (!request || request.type !== "instroom_connect") return;
   if (typeof request.token !== "string" || !request.token.startsWith("inst_ext_")) {
     sendResponse({ ok: false });
@@ -351,7 +358,7 @@ chrome.runtime.onMessageExternal.addListener((request, sender, sendResponse) => 
         token: request.token,
         expires_at: request.expires_at || null,
         user: request.user || null,
-        app_origin: sender.origin,
+        app_origin: sender.origin === MOVED_APP_ORIGIN ? MOVED_APP_CALLS : sender.origin,
         connected_at: new Date().toISOString(),
       },
     })

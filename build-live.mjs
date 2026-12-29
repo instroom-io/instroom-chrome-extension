@@ -29,7 +29,7 @@ manifest.host_permissions = manifest.host_permissions.filter((p) => !isTest(p));
 manifest.externally_connectable.matches = manifest.externally_connectable.matches.filter((p) => !isTest(p));
 writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
 
-// background.js: only instroom.io may connect, and Connect opens instroom.io.
+// background.js: only instroom.io and app.instroom.io may connect, and Connect opens instroom.io.
 const bgPath = join(out, "background.js");
 let bg = readFileSync(bgPath, "utf8");
 const swap = (re, line) => {
@@ -47,6 +47,10 @@ for (const f of ["manifest.json", "background.js", "content.js", "instroom.js", 
     if (text.includes(o)) throw new Error(`build-live: ${f} still mentions ${o}`);
   }
 }
+
+// A new host permission can disable the extension for every user until they accept it.
+const instroomHosts = manifest.host_permissions.filter((p) => p.includes("instroom"));
+if (instroomHosts.join() !== `${LIVE_ORIGIN}/*`) throw new Error(`build-live: unexpected host permissions ${instroomHosts}`);
 
 const zip = join("dist", `instroom-extension-${manifest.version}.zip`);
 // Zip with manifest.json at the root. Git Bash's `tar` would silently write a
