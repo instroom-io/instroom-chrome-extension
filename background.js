@@ -326,6 +326,8 @@ async function appFetch(path, options = {}) {
     const res = await fetch(`${appOrigin(auth)}${path}`, {
       ...init,
       signal: controller.signal,
+      // The server's cookie outlives an uninstall, so reinstalling can't restart the free credits.
+      credentials: anonymous ? "include" : "omit",
       headers: {
         ...(init.headers || {}),
         ...(anonymous ? { "X-Instroom-Install": await getInstallId() } : {}),

@@ -65,7 +65,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // price change doesn't need a new extension release.
   function freeChecks() {
     const m = /(\d[\d,]*) credits/.exec((credits && credits.action && credits.action.label) || "");
-    return m ? m[1] : "99";
+    return m ? m[1] : "250";
   }
 
   // ── Rendering ───────────────────────────────────────────────────────────
