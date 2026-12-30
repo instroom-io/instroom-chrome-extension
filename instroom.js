@@ -2,131 +2,278 @@
 // The sidebar is only embedded by the content script on these sites.
 const ALLOWED_PARENT_ORIGINS = ["https://www.instagram.com", "https://www.tiktok.com"];
 
-document.addEventListener("DOMContentLoaded", () => {
-  const loadingDiv = document.getElementById("loading");
-  const errorDiv = document.getElementById("error");
-  const limitMessageDiv = document.getElementById("limit-message");
-  const profileDataDiv = document.getElementById("profile-data");
-  const initialStateDiv = document.getElementById("initial-state");
-  const usernameSpan = document.getElementById("username");
-  const emailSpan = document.getElementById("email");
-  const followersSpan = document.getElementById("followers");
-  const locationSpan = document.getElementById("country");
-  const engagementRateSpan = document.getElementById("engagement-rate");
-  const averageLikesSpan = document.getElementById("average-likes");
-  const averageCommentsSpan = document.getElementById("average-comments");
-  const averageReelPlaysSpan = document.getElementById("average-reel-plays");
-  const remainingCreditsSpan = document.getElementById("remaining-credits");
-  const totalCreditsSpan = document.getElementById("total-credits");
-  const creditsSeparator = document.getElementById("credits-separator");
-  const creditsAction = document.getElementById("credits-action");
-  const limitText = document.getElementById("limit-text");
-  let creditsActionPath = null;
-  const profilePicImg = document.getElementById("profile-pic");
-  const fetchDataBtn = document.getElementById("fetch-data-btn");
+// Pages on the Instroom app. background.js opens only the ones it lists too.
+const SIGNUP_PATH = "/signup?next=/extension/connect";
+const LOGIN_PATH = "/extension/connect"; // asks for a login first when signed out
+const PRO_PATH = "/extension/pro";
+const PLANS_PATH = "/pricing";
+const BILLING_PATH = "/dashboard/settings/billing";
+const ONBOARDING_PATH = "/onboarding";
 
-  profilePicImg.onerror = () => { profilePicImg.src = "images/instroomLogo.png"; };
+const WORKSPACE_KEY = "instroomWorkspaceId";
+const BLOCKED_LABELS = {
+  upgrade_required: "no active plan",
+  no_permission: "view only",
+  workspace_inactive: "unavailable",
+};
+
+document.addEventListener("DOMContentLoaded", () => {
+  const $ = (id) => document.getElementById(id);
+  const popupContainer = document.querySelector(".popup-container");
+  const profilePicImg = $("profile-pic");
+  const workspaceSelect = $("workspace-select");
+  const addBtn = $("add-to-list-btn");
+
+  // Everything on screen follows from these; change them, then call render().
+  let view = "initial"; // initial | loading | error | data | limit
+  let credits = null; // the server's answer, or null while unknown
+  let connection = null; // null until background.js answers
+  let workspaces = null; // null until loaded
+  let workspacesError = "";
+  let currentHandle = "";
+  let promptOpen = false; // "Create a free account to save this creator"
+  let limitCode = "";
+  // What came of saving: { kind, title, text, link: {text, path}, button: {text, path}, canAdd }
+  let notice = null;
+  let adding = false;
+  // Goes up when the profile or workspace changes, so late answers are dropped.
+  let saveTurn = 0;
+
+  const send = (message, callback) =>
+    chrome.runtime.sendMessage(message, (res) => {
+      const failed = chrome.runtime.lastError;
+      if (callback) callback(failed ? null : res);
+    });
+  const openApp = (path) => send({ message: "instroom_open_app", path });
+  const isConnected = () => !!(connection && connection.connected);
+  const selectedWorkspace = () => (workspaces || []).find((w) => w.id === workspaceSelect.value) || null;
+
+  // ── Formatting ──────────────────────────────────────────────────────────
 
   function formatNumber(num) {
-    if (typeof num !== 'number' || isNaN(num)) return "N/A";
+    if (typeof num !== "number" || isNaN(num)) return "N/A";
     if (num < 1000) return num.toString();
-    if (num < 1000000) return (num / 1000).toFixed(1).replace(/\.0$/, '') + 'K';
-    if (num < 1000000000) return (num / 1000000).toFixed(1).replace(/\.0$/, '') + 'M';
-    return (num / 1000000000).toFixed(1).replace(/\.0$/, '') + 'B';
+    if (num < 1000000) return (num / 1000).toFixed(1).replace(/\.0$/, "") + "K";
+    if (num < 1000000000) return (num / 1000000).toFixed(1).replace(/\.0$/, "") + "M";
+    return (num / 1000000000).toFixed(1).replace(/\.0$/, "") + "B";
   }
 
   // Keep real zeros; only fall back when the value is missing.
-  function orNA(value) {
-    return value === undefined || value === null || value === "" ? "N/A" : String(value);
+  const orNA = (value) => (value === undefined || value === null || value === "" ? "N/A" : String(value));
+
+  // The free account's allowance, read from the server's own sign-up text so a
+  // price change doesn't need a new extension release.
+  function freeChecks() {
+    const m = /(\d[\d,]*) credits/.exec((credits && credits.action && credits.action.label) || "");
+    return m ? m[1] : "99";
   }
 
-  // The server counts credits; this only shows its answer.
-  function renderCredits(credits) {
-    const unlimited = !!credits && credits.limit === null;
-    remainingCreditsSpan.textContent = !credits ? "–" : unlimited ? "Unlimited" : credits.remaining;
-    totalCreditsSpan.textContent = credits && !unlimited ? credits.limit : "";
-    creditsSeparator.style.display = credits && !unlimited ? "" : "none";
+  // ── Rendering ───────────────────────────────────────────────────────────
+
+  function render() {
+    const connected = isConnected();
+    const guest = !!connection && !connected;
+    const showsData = view === "data";
+    const card = currentCard();
+
+    $("initial-state").hidden = view !== "initial" && view !== "error";
+    $("error").hidden = view !== "error";
+    $("loading").hidden = view !== "loading";
+    $("profile-header").hidden = !showsData && view !== "limit";
+    $("profile-data").hidden = !showsData;
+    $("email-container").hidden = !showsData || !$("email").textContent;
+
+    $("save-guest").hidden = !(showsData && guest && !card);
+    renderSaving(showsData && connected);
+    renderCard(card);
+    $("login-row").hidden = !guest || !!card || view === "loading";
+
+    $("credits").textContent = !credits
+      ? "–"
+      : credits.limit === null
+        ? "Unlimited"
+        : `${credits.remaining}/${credits.limit}`;
+    // One main button at a time: the card already says what to do next.
     const action = credits && credits.action;
-    creditsActionPath = action ? action.path : null;
-    creditsAction.textContent = action ? action.label : "";
-    creditsAction.style.display = action ? "block" : "none";
+    $("credits-action").hidden = !action || !!card;
+    $("credits-action").textContent = action ? action.label : "";
+
+    $("account-row").hidden = !connected;
+    const user = connection && connection.user;
+    $("account-email").textContent = $("account-email").title = (user && (user.email || user.name)) || "Connected";
   }
+
+  function currentCard() {
+    if (view === "limit") return limitCard();
+    if (view === "data" && promptOpen && connection && !isConnected()) {
+      return {
+        title: "Create a free account to save this creator",
+        text: `Save up to 500 creators and get ${freeChecks()} profile checks. No credit card required.`,
+        button: { text: "Sign up free", path: SIGNUP_PATH },
+        links: [{ text: "Log in", path: LOGIN_PATH }, { text: "Not now", close: true }],
+      };
+    }
+    return null;
+  }
+
+  function limitCard() {
+    const tier = credits ? credits.tier : "anonymous";
+    const limit = credits ? credits.limit : null;
+
+    if (limitCode === "signin_required") {
+      return {
+        title: "Log in to keep checking",
+        text: "This browser's free checks were moved to your Instroom account.",
+        button: { text: "Log in", path: LOGIN_PATH },
+      };
+    }
+    if (tier === "anonymous") {
+      return {
+        // signup_required: this network has started too many trials today.
+        title: limitCode === "signup_required" ? "Sign up free to check creators" : `You've used your ${limit || 25} free checks`,
+        text: `Create a free Instroom account to get ${freeChecks()} checks and save creators to your list. No credit card required.`,
+        button: { text: "Sign up free", path: SIGNUP_PATH },
+        links: [{ text: "Log in", path: LOGIN_PATH }],
+      };
+    }
+    const plans = { text: "See Instroom plans", path: PLANS_PATH };
+    if (tier === "pro") {
+      return {
+        title: `You've used this month's ${limit} checks`,
+        text: "They reset on the 1st. Instroom Solo and Team plans have no limit.",
+        button: plans,
+      };
+    }
+    // The server offers Extension Pro only once it is on sale.
+    if (credits.action && credits.action.path === PRO_PATH) {
+      return {
+        title: `You've checked ${limit} creators`,
+        text: "Pick a plan to keep going. Extension Pro is $9 a month, or $7 a month billed yearly.",
+        button: { text: "Get Extension Pro", path: PRO_PATH },
+        links: [plans],
+      };
+    }
+    return {
+      title: `You've checked ${limit} creators`,
+      text: "Move to a paid Instroom plan to keep checking. The extension is included.",
+      button: plans,
+      proSoon: true,
+    };
+  }
+
+  function renderCard(card) {
+    $("card").hidden = !card;
+    if (!card) return;
+    $("card-title").textContent = card.title;
+    $("card-text").textContent = card.text;
+    $("card-btn").textContent = card.button.text;
+    $("card-btn").onclick = () => openApp(card.button.path);
+    $("card-soon").hidden = !card.proSoon;
+    $("card-links").replaceChildren(
+      ...(card.links || []).flatMap((link, i) => {
+        const btn = document.createElement("button");
+        btn.className = "link";
+        btn.textContent = link.text;
+        btn.onclick = () => {
+          if (!link.close) return openApp(link.path);
+          promptOpen = false;
+          render();
+        };
+        return i ? ["·", btn] : [btn];
+      })
+    );
+  }
+
+  function renderSaving(show) {
+    const none = workspaces && workspaces.length === 0;
+    const w = selectedWorkspace();
+    let shown = notice;
+    if (workspacesError) shown = { kind: "error", title: workspacesError, button: { text: "Try again", retry: true } };
+    else if (none) {
+      shown = {
+        kind: "",
+        title: "One step left to save creators",
+        text: "Create your free workspace, then come back to this profile.",
+        button: { text: "Create workspace", path: ONBOARDING_PATH },
+      };
+    }
+
+    const canAdd = !shown || !!shown.canAdd;
+    // Once saved, the picker stays only if there is another workspace to pick.
+    $("save-picker").hidden = !show || !w || (!canAdd && workspaces.length < 2);
+    addBtn.hidden = !canAdd;
+    addBtn.textContent = adding ? "Adding…" : "Add to list";
+
+    $("save-notice").hidden = !show || !shown;
+    $("notice-btn").hidden = !show || !shown || !shown.button;
+    if (!shown) return;
+    $("save-notice").className = `notice ${shown.kind}`;
+    $("notice-title").textContent = shown.title;
+    $("notice-text").textContent = shown.text || "";
+    $("notice-text").hidden = !shown.text;
+    const link = shown.link;
+    const linkOk = link && connection && connection.app_origin && /^\/(?!\/)/.test(link.path || "");
+    $("notice-link").hidden = !linkOk;
+    if (linkOk) {
+      $("notice-link").href = connection.app_origin + link.path;
+      $("notice-link").textContent = link.text;
+    }
+    if (shown.button) {
+      $("notice-btn").textContent = shown.button.text;
+      $("notice-btn").onclick = () => (shown.button.retry ? loadWorkspaces() : openApp(shown.button.path));
+    }
+  }
+
+  // ── Credits and profile ─────────────────────────────────────────────────
 
   function loadCredits() {
-    chrome.runtime.sendMessage({ message: "instroom_get_credits" }, (res) => {
-      if (chrome.runtime.lastError || !res) return;
-      renderCredits(res.ok && res.data ? res.data.credits : null);
+    send({ message: "instroom_get_credits" }, (res) => {
+      if (!res) return;
+      credits = (res.ok && res.data && res.data.credits) || null;
+      render();
     });
   }
 
-  creditsAction.addEventListener("click", () => {
-    if (!creditsActionPath) return;
-    chrome.runtime.sendMessage({ message: "instroom_open_app", path: creditsActionPath }, () => { chrome.runtime.lastError; });
-  });
-
-  // Show exactly one of the main panels.
-  function showState(state) {
-    initialStateDiv.style.display = state === "initial" || state === "error" ? "block" : "none";
-    loadingDiv.style.display = state === "loading" ? "block" : "none";
-    profileDataDiv.style.display = state === "data" ? "block" : "none";
-    limitMessageDiv.style.display = state === "limit" ? "block" : "none";
-    if (state !== "error" && state !== "limit") errorDiv.style.display = "none";
-    if (typeof onProfileStateChange === "function") onProfileStateChange(state === "data");
+  function resetProfile() {
+    view = "initial";
+    currentHandle = "";
+    resetSaving();
   }
 
-  // Minimize / restore popup
-  const minimizeBtn = document.getElementById("minimize-btn");
-  const popupContainer = document.querySelector(".popup-container");
-
-  function sendResize() {
-    const isMinimized = popupContainer && popupContainer.classList.contains("minimized");
-    // Measure the exact rendered popup width; keep 340 when expanded to avoid feedback loops
-    // NOTE: window.innerWidth inside an iframe = iframe width, so always use 340 for expanded
-    const w = isMinimized
-      ? Math.ceil(popupContainer.getBoundingClientRect().width)
-      : 340;
-    window.parent.postMessage({
-      type: "resize_sidebar",
-      height: document.body.scrollHeight,
-      width: w
-    }, "*");
+  function resetSaving() {
+    saveTurn += 1;
+    promptOpen = false;
+    notice = null;
+    adding = false;
   }
 
-  function applyMinimizedState(minimized) {
-    if (!popupContainer || !minimizeBtn) return;
-    popupContainer.classList.toggle("minimized", minimized);
-    minimizeBtn.title = minimized ? "Restore" : "Minimize";
-    // rAF ensures CSS has been applied before we measure the popup width
-    requestAnimationFrame(() => sendResize());
-    try { localStorage.setItem("instroom_minimized", minimized ? "1" : "0"); } catch (e) {}
-  }
-
-  if (minimizeBtn && popupContainer) {
-    let initialMin = false;
-    try { initialMin = localStorage.getItem("instroom_minimized") === "1"; } catch (e) {}
-    applyMinimizedState(initialMin);
-    minimizeBtn.addEventListener("click", () => {
-      applyMinimizedState(!popupContainer.classList.contains("minimized"));
-    });
+  function showError(message) {
+    view = "error";
+    $("error").textContent = message;
+    render();
   }
 
   // Instagram and TikTok data arrive in the same shape.
-  function displayProfileData(data) {
-    usernameSpan.textContent = data.username || "N/A";
-    emailSpan.textContent = data.email || "N/A";
-    locationSpan.textContent = data.location || "N/A";
+  function showProfile(data) {
+    resetSaving();
+    view = "data";
+    currentHandle = String(data.username || "").replace(/^@/, "").toLowerCase();
+    $("username").textContent = data.username || "N/A";
+    $("email").textContent = data.email && data.email !== "email not available" ? data.email : "";
+    $("country").textContent = data.location || "N/A";
     profilePicImg.src = data.profilePicUrl || "images/instroomLogo.png";
-    followersSpan.textContent = formatNumber(data.followers_count);
-    engagementRateSpan.textContent = orNA(data.engagement_rate);
-    averageLikesSpan.textContent = orNA(data.avg_likes);
-    averageCommentsSpan.textContent = orNA(data.avg_comments);
-    averageReelPlaysSpan.textContent = orNA(data.avg_video_views);
+    $("followers").textContent = formatNumber(data.followers_count);
+    $("engagement-rate").textContent = orNA(data.engagement_rate);
+    $("average-likes").textContent = orNA(data.avg_likes);
+    $("average-comments").textContent = orNA(data.avg_comments);
+    $("average-reel-plays").textContent = orNA(data.avg_video_views);
+    render();
+    checkStatus();
   }
 
-  function displayError(message) {
-    errorDiv.textContent = message;
-    errorDiv.style.display = "block";
-  }
+  profilePicImg.onerror = () => {
+    if (!profilePicImg.src.endsWith("images/instroomLogo.png")) profilePicImg.src = "images/instroomLogo.png";
+  };
 
   window.addEventListener("message", (event) => {
     // Only accept messages relayed by our content script in the parent page.
@@ -135,195 +282,102 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!request || typeof request !== "object") return;
 
     if (request.type === "refresh_sidebar") {
-      showState("initial");
+      resetProfile();
+      render();
       loadCredits();
       recheckWorkspaces();
-
     } else if (request.message === "instagram_data" || request.message === "tiktok_data") {
-      if (!request.data) return;
-      currentHandle = String(request.data.username || "").replace(/^@/, "").toLowerCase();
-      showState("data");
-      displayProfileData(request.data);
-
+      if (request.data) showProfile(request.data);
     } else if (request.message === "profile_url") {
-      if (request.profilePicUrl) profilePicImg.src = request.profilePicUrl;
-      if (request.username) usernameSpan.textContent = request.username;
-
+      profilePicImg.src = request.profilePicUrl || "images/instroomLogo.png";
+      $("username").textContent = request.username || "";
     } else if (request.message === "instagram_data_error" || request.message === "tiktok_data_error") {
-      // Show the error with the Analyze button below it so the user can retry.
-      showState("error");
-      displayError(request.error || "Something went wrong.");
-
+      // The Analyze button stays below the error so the user can retry.
+      showError(request.error || "Something went wrong.");
     } else if (request.message === "usage_limit_reached") {
-      showState("limit");
-      limitText.textContent = request.error || "You're out of credits.";
-
-    } else if (request.message === "credits") {
-      if (request.credits) renderCredits(request.credits);
+      view = "limit";
+      limitCode = request.code || "";
+      render();
+    } else if (request.message === "credits" && request.credits) {
+      credits = request.credits;
+      render();
     }
   });
 
-  fetchDataBtn.addEventListener("click", () => {
-    showState("loading");
-
+  $("fetch-data-btn").addEventListener("click", () => {
+    view = "loading";
+    render();
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (tabs.length > 0 && tabs[0].id) {
-        chrome.tabs.sendMessage(tabs[0].id, { message: "get_profile_url" }, () => {
-          if (chrome.runtime.lastError) {
-            showState("error");
-            displayError("Could not reach this page. Try reloading it.");
-          }
-        });
-      } else {
-        showState("error");
-        displayError("Could not find an active tab to analyze.");
-      }
+      if (!tabs.length || !tabs[0].id) return showError("Could not find an active tab to analyze.");
+      chrome.tabs.sendMessage(tabs[0].id, { message: "get_profile_url" }, () => {
+        if (chrome.runtime.lastError) showError("Could not reach this page. Try reloading it.");
+      });
     });
   });
 
-  // ── Instroom app connection ──────────────────────────────────────────────
-  const accountDisconnected = document.getElementById("account-disconnected");
-  const accountConnected = document.getElementById("account-connected");
-  const accountEmail = document.getElementById("account-email");
-  const connectBtn = document.getElementById("connect-btn");
-  const disconnectBtn = document.getElementById("disconnect-btn");
-
-  function renderConnection(state) {
-    const connected = !!(state && state.connected);
-    accountDisconnected.style.display = connected ? "none" : "flex";
-    accountConnected.style.display = connected ? "flex" : "none";
-    const user = state && state.user;
-    accountEmail.textContent = (user && (user.email || user.name)) || "your account";
-    accountEmail.title = accountEmail.textContent;
-    onConnectionChange(state);
-  }
+  // ── Account ─────────────────────────────────────────────────────────────
 
   function loadConnection() {
-    chrome.runtime.sendMessage({ message: "instroom_get_connection" }, (state) => {
-      if (chrome.runtime.lastError) return;
-      renderConnection(state);
+    send({ message: "instroom_get_connection" }, (state) => {
+      if (!state) return;
+      connection = state;
+      workspaces = null;
+      workspacesError = "";
+      resetSaving();
+      render();
+      if (state.connected) loadWorkspaces();
     });
   }
 
-  connectBtn.addEventListener("click", () => {
-    chrome.runtime.sendMessage({ message: "instroom_connect" }, () => { chrome.runtime.lastError; });
+  $("guest-add-btn").addEventListener("click", () => {
+    promptOpen = true;
+    render();
   });
-
-  disconnectBtn.addEventListener("click", () => {
-    disconnectBtn.disabled = true;
-    chrome.runtime.sendMessage({ message: "instroom_disconnect" }, () => {
-      chrome.runtime.lastError;
-      disconnectBtn.disabled = false;
-      loadConnection();
-    });
+  $("login-link").addEventListener("click", () => openApp(LOGIN_PATH));
+  $("credits-action").addEventListener("click", () => {
+    if (credits && credits.action) openApp(credits.action.path);
   });
+  $("disconnect-btn").addEventListener("click", () => send({ message: "instroom_disconnect" }));
 
-  // Connecting happens in another tab; update as soon as the token lands.
+  // Signing in happens in another tab; update as soon as the token lands (or goes).
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && changes.instroomAuth) {
-      loadConnection();
-      loadCredits();
-      // Signing in can bring new credits: offer Analyze again.
-      if (limitMessageDiv.style.display !== "none") showState("initial");
-    }
+    if (area !== "local" || !changes.instroomAuth) return;
+    // A new account can bring new credits: offer Analyze again.
+    if (view === "limit") view = "initial";
+    loadConnection();
+    loadCredits();
   });
 
-  loadConnection();
-
-  // ── Add to Instroom list ────────────────────────────────────────────────
-  const addSection = document.getElementById("add-section");
-  const workspaceSelect = document.getElementById("workspace-select");
-  const addBtn = document.getElementById("add-to-list-btn");
-  const addStatus = document.getElementById("add-status");
-  const WORKSPACE_KEY = "instroomWorkspaceId";
-  const BLOCKED_LABELS = {
-    upgrade_required: "no active plan",
-    no_permission: "view only",
-    workspace_inactive: "unavailable",
-  };
-
-  let currentHandle = "";
-  let profileShown = false;
-  let connection = null;
-  let workspaces = [];
-
-  function onProfileStateChange(shown) {
-    profileShown = shown;
-    renderAddSection();
-    if (shown) checkStatus();
-  }
-
-  function onConnectionChange(state) {
-    const wasConnected = !!(connection && connection.connected);
-    connection = state;
-    if (state && state.connected) {
-      if (!wasConnected || workspaces.length === 0) loadWorkspaces();
-    } else {
-      workspaces = [];
-    }
-    renderAddSection();
-  }
-
-  function renderAddSection() {
-    const show = profileShown && connection && connection.connected;
-    addSection.style.display = show ? "block" : "none";
-  }
-
-  function selectedWorkspace() {
-    return workspaces.find((w) => w.id === workspaceSelect.value) || null;
-  }
-
-  // Message under the button; `link` is { text, path } on the app.
-  function setStatus(kind, text, link) {
-    addStatus.className = "add-status" + (kind ? " " + kind : "");
-    addStatus.textContent = text || "";
-    if (link && connection && connection.app_origin && typeof link.path === "string" && link.path.startsWith("/")) {
-      const a = document.createElement("a");
-      a.href = connection.app_origin + link.path;
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
-      a.textContent = link.text;
-      addStatus.appendChild(a);
-    }
-    addStatus.style.display = text ? "block" : "none";
-  }
-
-  function resetButton(enabled, label) {
-    addBtn.disabled = !enabled;
-    addBtn.textContent = label || "Add to list";
-  }
+  // ── Saving ──────────────────────────────────────────────────────────────
 
   function loadWorkspaces() {
-    chrome.runtime.sendMessage({ message: "instroom_get_workspaces" }, (res) => {
-      if (chrome.runtime.lastError || !res) return;
-      if (!res.ok) {
-        workspaces = [];
-        workspaceSelect.innerHTML = "";
-        setStatus("error", (res.data && res.data.error) || "Couldn't load your workspaces.");
-        return;
+    workspacesError = "";
+    render();
+    send({ message: "instroom_get_workspaces" }, (res) => {
+      if (!isConnected()) return;
+      if (!res || !res.ok) {
+        workspaces = null;
+        workspacesError = (res && res.data && res.data.error) || "Couldn't load your workspaces.";
+        return render();
       }
-      workspaces = (res.data && res.data.workspaces) || [];
-      workspaceSelect.innerHTML = "";
-      if (workspaces.length === 0) {
-        const opt = document.createElement("option");
-        opt.textContent = "No workspaces";
-        opt.value = "";
-        workspaceSelect.appendChild(opt);
-        resetButton(false);
-        setStatus("warn", "You need a workspace to save creators.", { text: "Create one free", path: "/onboarding" });
-        return;
-      }
-      for (const w of workspaces) {
-        const opt = document.createElement("option");
-        opt.value = w.id;
-        const blocked = w.blocked_reason && BLOCKED_LABELS[w.blocked_reason];
-        opt.textContent = blocked ? `${w.name} (${blocked})` : w.name;
-        workspaceSelect.appendChild(opt);
-      }
-      chrome.storage.local.get(WORKSPACE_KEY, (r) => {
-        const saved = r && r[WORKSPACE_KEY];
-        const firstUsable = workspaces.find((w) => w.can_add_from_extension) || workspaces[0];
-        workspaceSelect.value = workspaces.some((w) => w.id === saved) ? saved : firstUsable.id;
+      const list = (res.data && res.data.workspaces) || [];
+      chrome.storage.local.get(WORKSPACE_KEY, (stored) => {
+        workspaces = list;
+        workspaceSelect.replaceChildren(
+          ...list.map((w) => {
+            const opt = document.createElement("option");
+            opt.value = w.id;
+            const blocked = w.blocked_reason && BLOCKED_LABELS[w.blocked_reason];
+            opt.textContent = blocked ? `${w.name} (${blocked})` : w.name;
+            return opt;
+          })
+        );
+        if (list.length) {
+          const saved = stored && stored[WORKSPACE_KEY];
+          const preferred = list.find((w) => w.id === saved) || list.find((w) => w.can_add_from_extension) || list[0];
+          workspaceSelect.value = preferred.id;
+        }
+        render();
         checkStatus();
       });
     });
@@ -331,101 +385,116 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // A workspace created in another tab shows up without reloading the page.
   function recheckWorkspaces() {
-    if (connection && connection.connected && workspaces.length === 0) loadWorkspaces();
+    if (isConnected() && (workspacesError || (workspaces && workspaces.length === 0))) loadWorkspaces();
   }
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) recheckWorkspaces();
   });
 
-  function explain(res) {
-    const data = (res && res.data) || {};
-    if (res && res.status === 401) return ["error", "Your Instroom connection ended. Click Connect to sign in again."];
-    if (res && res.status === 503) return ["warn", "Instroom is busy right now. Try again in a moment."];
-    if (data.code === "not_analyzed") return ["warn", "Analyze this profile first."];
-    if (data.code === "upgrade_required" || data.code === "limit_reached") return ["warn", data.error];
-    return ["error", data.error || "Something went wrong. Please try again."];
+  function savedNotice(d, w, justAdded) {
+    const by = !justAdded && d.entry && d.entry.added_by ? `Added by ${d.entry.added_by}.` : "";
+    return {
+      kind: "success",
+      title: justAdded ? `✓ Added to ${w.name}` : `✓ Already in ${w.name}`,
+      text: by,
+      link: { text: "Open list", path: d.list_path },
+    };
   }
 
-  function upgradeLink(code) {
-    const w = selectedWorkspace();
-    const canUpgrade = code === "upgrade_required" || (code === "limit_reached" && w && !w.is_paid);
-    return canUpgrade && w && w.is_owner
-      ? { text: "Upgrade", path: "/dashboard/settings/billing" }
-      : null;
+  // Why it couldn't be saved, and what to do next.
+  function failedNotice(data, status, w) {
+    const upgrade = w.is_owner ? { text: "See plans", path: BILLING_PATH } : null;
+    if (data.code === "limit_reached") {
+      if (w.is_owner && !w.is_paid && data.max) {
+        return {
+          kind: "warn",
+          title: `Your free list is full (${data.current} of ${data.max}).`,
+          text: "Upgrade to keep adding creators.",
+          button: upgrade,
+        };
+      }
+      return { kind: "warn", title: data.error, button: upgrade };
+    }
+    if (data.code === "upgrade_required") return { kind: "warn", title: data.error, button: upgrade };
+    if (data.code === "no_permission" || data.code === "workspace_inactive" || data.code === "no_access") {
+      return { kind: "warn", title: data.error };
+    }
+    if (status === 503) return { kind: "warn", title: "Instroom is busy right now. Try again in a moment.", canAdd: true };
+    return { kind: "error", title: data.error || "Something went wrong. Please try again.", canAdd: true };
   }
 
+  // Is this creator already saved? The button works meanwhile: adding twice is harmless.
   function checkStatus() {
     const w = selectedWorkspace();
-    if (!profileShown || !w || !currentHandle) return;
-    resetButton(false, "Checking…");
-    setStatus("", "");
-    chrome.runtime.sendMessage(
-      { message: "instroom_check_status", brandId: w.id, handle: currentHandle },
-      (res) => {
-        if (chrome.runtime.lastError || !res) return resetButton(true);
-        if (!res.ok) {
-          const [kind, text] = explain(res);
-          resetButton(false);
-          return setStatus(kind, text);
-        }
-        const d = res.data;
-        if (d.in_list) {
-          resetButton(false, "Added");
-          const by = d.entry && d.entry.added_by ? `, added by ${d.entry.added_by}` : "";
-          return setStatus("success", `✓ Already in ${w.name}${by}.`, { text: "Open list", path: d.list_path });
-        }
-        if (!d.can_add) {
-          resetButton(false);
-          const code = d.blocked && d.blocked.code;
-          return setStatus(code === "upgrade_required" ? "warn" : "error", d.blocked && d.blocked.error, upgradeLink(code));
-        }
-        resetButton(true);
-      }
-    );
+    if (view !== "data" || !w || !currentHandle) return;
+    const turn = saveTurn;
+    send({ message: "instroom_check_status", brandId: w.id, handle: currentHandle }, (res) => {
+      if (turn !== saveTurn || adding || notice || !res || !res.data) return;
+      if (res.ok && res.data.in_list) notice = savedNotice(res.data, w, false);
+      else if (res.ok && !res.data.can_add) notice = failedNotice(res.data.blocked || {}, res.status, w);
+      else return; // nothing to say; a real problem shows when they press Add
+      render();
+    });
   }
 
   workspaceSelect.addEventListener("change", () => {
     chrome.storage.local.set({ [WORKSPACE_KEY]: workspaceSelect.value });
+    resetSaving();
+    render();
     checkStatus();
   });
 
   addBtn.addEventListener("click", () => {
     const w = selectedWorkspace();
-    if (!w || !currentHandle) return;
-    resetButton(false, "Adding…");
-    setStatus("", "");
-    chrome.runtime.sendMessage(
-      { message: "instroom_add_to_list", brandId: w.id, handle: currentHandle },
-      (res) => {
-        if (chrome.runtime.lastError || !res) {
-          resetButton(true);
-          return setStatus("error", "Couldn't reach the extension. Reload the page and try again.");
-        }
-        if (!res.ok) {
-          const [kind, text] = explain(res);
-          resetButton(res.status === 503 || res.status === 0);
-          return setStatus(kind, text, upgradeLink(res.data && res.data.code));
-        }
-        const d = res.data;
-        resetButton(false, "Added");
-        if (d.status === "added") {
-          setStatus("success", `✓ Added to ${w.name}.`, { text: "Open list", path: d.list_path });
-        } else {
-          const by = d.entry && d.entry.added_by ? `, added by ${d.entry.added_by}` : "";
-          setStatus("success", `✓ Already in ${w.name}${by}.`, { text: "Open list", path: d.list_path });
-        }
+    if (!w || !currentHandle || adding) return;
+    adding = true;
+    notice = null;
+    render();
+    const turn = saveTurn;
+    send({ message: "instroom_add_to_list", brandId: w.id, handle: currentHandle }, (res) => {
+      if (turn !== saveTurn) return;
+      adding = false;
+      if (!res) {
+        notice = { kind: "error", title: "Couldn't reach the extension. Reload the page and try again.", canAdd: true };
+      } else {
+        const data = res.data || {};
+        notice = res.ok ? savedNotice(data, w, data.status === "added") : failedNotice(data, res.status, w);
       }
-    );
+      render();
+    });
   });
 
-  renderCredits(null);
-  loadCredits();
+  // ── Size and minimize ───────────────────────────────────────────────────
 
-  const resizeObserver = new ResizeObserver(() => { sendResize(); });
-  resizeObserver.observe(document.body);
+  const minimizeBtn = $("minimize-btn");
 
-  // Copy to clipboard
-  const copyBtn = document.getElementById("copy-email-btn");
+  function sendResize() {
+    // window.innerWidth here is the iframe's own width, so expanded is always 340.
+    const minimized = popupContainer.classList.contains("minimized");
+    window.parent.postMessage({
+      type: "resize_sidebar",
+      height: document.body.scrollHeight,
+      width: minimized ? Math.ceil(popupContainer.getBoundingClientRect().width) : 340,
+    }, "*");
+  }
+
+  function setMinimized(minimized) {
+    popupContainer.classList.toggle("minimized", minimized);
+    minimizeBtn.title = minimized ? "Restore" : "Minimize";
+    // Wait for the CSS to apply before measuring.
+    requestAnimationFrame(sendResize);
+    try { localStorage.setItem("instroom_minimized", minimized ? "1" : "0"); } catch (e) {}
+  }
+
+  let startMinimized = false;
+  try { startMinimized = localStorage.getItem("instroom_minimized") === "1"; } catch (e) {}
+  setMinimized(startMinimized);
+  minimizeBtn.addEventListener("click", () => setMinimized(!popupContainer.classList.contains("minimized")));
+  new ResizeObserver(sendResize).observe(document.body);
+
+  // ── Copy email ──────────────────────────────────────────────────────────
+
+  const copyBtn = $("copy-email-btn");
   let copyTimeout;
 
   function fallbackCopy(text) {
@@ -434,37 +503,28 @@ document.addEventListener("DOMContentLoaded", () => {
     ta.style.position = "fixed";
     ta.style.opacity = "0";
     document.body.appendChild(ta);
-    ta.focus();
     ta.select();
     const ok = document.execCommand("copy");
-    document.body.removeChild(ta);
+    ta.remove();
     return ok;
   }
 
-  if (copyBtn) {
-    copyBtn.addEventListener("click", () => {
-      const emailText = emailSpan.textContent.trim();
-      if (!emailText || emailText === "N/A" || emailText === "email not available") return;
+  copyBtn.addEventListener("click", async () => {
+    const text = $("email").textContent.trim();
+    if (!text) return;
+    const copied = await navigator.clipboard.writeText(text).then(() => true, () => fallbackCopy(text));
+    if (!copied) return;
+    const [copyIcon, checkIcon] = [copyBtn.querySelector(".copy-icon"), copyBtn.querySelector(".check-icon")];
+    copyIcon.style.display = "none";
+    checkIcon.style.display = "block";
+    clearTimeout(copyTimeout);
+    copyTimeout = setTimeout(() => {
+      copyIcon.style.display = "block";
+      checkIcon.style.display = "none";
+    }, 1500);
+  });
 
-      const showCopied = () => {
-        const copyIcon = copyBtn.querySelector(".copy-icon");
-        const checkIcon = copyBtn.querySelector(".check-icon");
-        copyIcon.style.display = "none";
-        checkIcon.style.display = "block";
-        clearTimeout(copyTimeout);
-        copyTimeout = setTimeout(() => {
-          copyIcon.style.display = "block";
-          checkIcon.style.display = "none";
-        }, 1500);
-      };
-
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(emailText).then(showCopied).catch(() => {
-          if (fallbackCopy(emailText)) showCopied();
-        });
-      } else if (fallbackCopy(emailText)) {
-        showCopied();
-      }
-    });
-  }
+  render();
+  loadConnection();
+  loadCredits();
 });
