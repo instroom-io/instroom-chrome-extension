@@ -4,159 +4,134 @@
     <title>Instroom.io</title>
     <meta charset="utf-8" />
     <link rel="stylesheet" href="instroom.css" />
-
-    <style>
-      .title, .username {
-        color: #22C55E; /* Or keep green if you prefer */
-      }
-    </style>
   </head>
 
   <body>
     <div class="popup-container">
       <!-- Header -->
       <div class="header">
-        <img src="images/Instroom Logo 16x16.png" class="logo" />
+        <img src="images/Instroom Logo 48x48.png" class="logo" alt="" />
         <h1 class="title">Instroom</h1>
-        <button id="minimize-btn" class="minimize-btn" title="Minimize">
-        </button>
+        <button id="minimize-btn" class="minimize-btn" title="Minimize"></button>
       </div>
 
       <!-- Error -->
-      <div id="error" class="error" style="display: none;"></div>
+      <div id="error" class="error" role="alert" hidden></div>
 
-      <!-- Out of credits; the button under the counter says what to do next -->
-      <div id="limit-message" class="no-credits-message" style="display: none;">
-        <p id="limit-text"></p>
-      </div>
-
-      <!-- Initial state with Fetch button -->
-      <div id="initial-state" style="display: block;">
-        <p class="initial-text">Click the button to analyze this profile's insights and consume one credit.</p>
-        <button id="fetch-data-btn" class="fetch-btn">Analyze Profile</button>
+      <!-- Before a check -->
+      <div id="initial-state" class="initial-state">
+        <p class="initial-text">Check this profile's insights. Uses one credit.</p>
+        <button id="fetch-data-btn" class="main-btn">Analyze Profile</button>
       </div>
 
       <!-- Loading -->
-      <div id="loading" class="loading" style="display: none;">
+      <div id="loading" class="loading" hidden>
         <div class="spinner"></div>
         Fetching influencer insights<br>
         This will only take a moment.
       </div>
 
-      <!-- Data -->
-      <div id="profile-data" style="display: none">
-        <div class="profile-header">
-          <img id="profile-pic" class="profile-pic" src="images/instroomLogo.png" />
-          <div class="profile-text">
-            <p class="username" id="username"></p>
-            <div class="email-container">
-              <p class="email" id="email"></p>
-              <button class="copy-btn" id="copy-email-btn" title="Copy email">
-                <svg class="copy-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16">
-                  <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v-1a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v1zm5-1v1H6V1h3zm3 4a1 1 0 1 1-2 0 1 1 0 0 1 2 0z"/>
-                </svg>
-                <svg class="check-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16" style="display: none;">
-                  <path d="M10.97 4.97a.75.75 0 0 1 1.07 1.05l-3.99 4.99a.75.75 0 0 1-1.08.02L4.324 8.384a.75.75 0 1 1 1.06-1.06l2.094 2.093 3.473-4.425a.267.267 0 0 1 .02-.022z"/>
-                </svg>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div class="metrics-list">
-
-          <div class="metric-item">
-            <span class="metric-label">Followers</span>
-            <span class="metric-value highlight" id="followers"></span>
-          </div>
-
-          <div class="metric-item">
-            <span class="metric-label">
-              Engagement Rate
-              <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" class="bi bi-info-circle ms-1" viewBox="0 0 16 16" title="Engagement Rate = (Total interactions ÷ Followers) × 100">
-                <path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14zm0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16z"/>
-                <path d="m8.93 6.588-2.29.287-.082.38.45.083c.294.07.352.176.288.469l-.738 3.468c-.194.897.105 1.319.808 1.319.545 0 1.178-.252 1.465-.598l.088-.416c-.2.176-.492.246-.686.246-.275 0-.375-.193-.304-.533L8.93 6.588zM9 4.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0z"/>
+      <!-- Who: shown with the numbers, and above the "out of checks" card -->
+      <div id="profile-header" class="profile-header" hidden>
+        <img id="profile-pic" class="profile-pic" src="images/instroomLogo.png" alt="" />
+        <div class="profile-text">
+          <p class="username" id="username"></p>
+          <div class="email-container" id="email-container" hidden>
+            <p class="email" id="email"></p>
+            <button class="copy-btn" id="copy-email-btn" title="Copy email">
+              <svg class="copy-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 16 16">
+                <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                <path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5"/>
               </svg>
-            </span>
-            <span class="metric-value highlight" id="engagement-rate"></span>
-          </div>
-
-          <div class="metric-item">
-            <span class="metric-label">
-              Avg. Likes
-              <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" class="bi bi-info-circle ms-1" viewBox="0 0 16 16" title="Average likes on recent posts.">
-                <path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14zm0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16z"/>
-                <path d="m8.93 6.588-2.29.287-.082.38.45.083c.294.07.352.176.288.469l-.738 3.468c-.194.897.105 1.319.808 1.319.545 0 1.178-.252 1.465-.598l.088-.416c-.2.176-.492.246-.686.246-.275 0-.375-.193-.304-.533L8.93 6.588zM9 4.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0z"/>
+              <svg class="check-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 16 16" style="display: none;">
+                <path d="m3 8.5 3.5 3.5L13 4.5"/>
               </svg>
-            </span>
-            <span class="metric-value highlight" id="average-likes"></span>
+            </button>
           </div>
-
-          <div class="metric-item">
-            <span class="metric-label">
-              Avg. Comments
-              <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" class="bi bi-info-circle ms-1" viewBox="0 0 16 16" title="Average comments on recent posts.">
-                <path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14zm0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16z"/>
-                <path d="m8.93 6.588-2.29.287-.082.38.45.083c.294.07.352.176.288.469l-.738 3.468c-.194.897.105 1.319.808 1.319.545 0 1.178-.252 1.465-.598l.088-.416c-.2.176-.492.246-.686.246-.275 0-.375-.193-.304-.533L8.93 6.588zM9 4.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0z"/>
-              </svg>
-            </span>
-            <span class="metric-value highlight" id="average-comments"></span>
-          </div>
-
-          <div class="metric-item">
-            <span class="metric-label">
-              Avg. Video Views
-              <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" class="bi bi-info-circle ms-1" viewBox="0 0 16 16" title="Average Reel/Video views.">
-                <path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14zm0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16z"/>
-                <path d="m8.93 6.588-2.29.287-.082.38.45.083c.294.07.352.176.288.469l-.738 3.468c-.194.897.105 1.319.808 1.319.545 0 1.178-.252 1.465-.598l.088-.416c-.2.176-.492.246-.686.246-.275 0-.375-.193-.304-.533L8.93 6.588zM9 4.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0z"/>
-              </svg>
-            </span>
-            <span class="metric-value highlight" id="average-reel-plays"></span>
-          </div>
-
-          <div class="metric-item">
-            <span class="metric-label">Location</span>
-            <span class="metric-value highlight" id="country"></span>
-          </div>
-
         </div>
       </div>
 
-      <!-- Add to Instroom list (connected + profile analyzed) -->
-      <div id="add-section" class="add-section" style="display: none;">
+      <!-- Numbers -->
+      <div id="profile-data" class="metrics-list" hidden>
+        <div class="metric-item">
+          <span class="metric-label">Followers</span>
+          <span class="metric-value" id="followers"></span>
+        </div>
+        <div class="metric-item" title="Engagement Rate = (Total interactions ÷ Followers) × 100">
+          <span class="metric-label">Engagement Rate</span>
+          <span class="metric-value" id="engagement-rate"></span>
+        </div>
+        <div class="metric-item" title="Average likes on recent posts.">
+          <span class="metric-label">Avg. Likes</span>
+          <span class="metric-value" id="average-likes"></span>
+        </div>
+        <div class="metric-item" title="Average comments on recent posts.">
+          <span class="metric-label">Avg. Comments</span>
+          <span class="metric-value" id="average-comments"></span>
+        </div>
+        <div class="metric-item" title="Average Reel/Video views.">
+          <span class="metric-label">Avg. Video Views</span>
+          <span class="metric-value" id="average-reel-plays"></span>
+        </div>
+        <div class="metric-item">
+          <span class="metric-label">Location</span>
+          <span class="metric-value" id="country"></span>
+        </div>
+      </div>
+
+      <!-- Save, no account -->
+      <div id="save-guest" class="section" hidden>
+        <button id="guest-add-btn" class="main-btn">Add to list</button>
+      </div>
+
+      <!-- Save, connected: workspace picker -->
+      <div id="save-picker" class="section" hidden>
         <label class="add-label" for="workspace-select">Add to workspace</label>
         <div class="add-row">
           <select id="workspace-select" class="workspace-select"></select>
-          <button id="add-to-list-btn" class="add-btn">Add to list</button>
+          <button id="add-to-list-btn" class="main-btn add-btn">Add to list</button>
         </div>
-        <div id="add-status" class="add-status" style="display: none;"></div>
       </div>
 
-      <!-- Instroom app connection -->
-      <div id="account-bar" class="account-bar">
-        <div id="account-disconnected" class="account-row" style="display: none;">
-          <span class="account-text">Connect to add influencers to your Instroom lists.</span>
-          <button id="connect-btn" class="account-btn">Connect</button>
-        </div>
-        <div id="account-connected" class="account-row" style="display: none;">
-          <span class="account-text">Connected as <strong id="account-email"></strong></span>
-          <button id="disconnect-btn" class="account-link" title="Disconnect this extension from Instroom">Disconnect</button>
+      <!-- Save, connected: saved / list full / can't save -->
+      <div id="save-notice" class="notice" role="status" hidden>
+        <strong id="notice-title"></strong>
+        <span id="notice-text"></span>
+        <a id="notice-link" class="link" target="_blank" rel="noopener noreferrer" hidden></a>
+      </div>
+      <button id="notice-btn" class="main-btn notice-btn" hidden></button>
+
+      <!-- Sign up to save, or out of checks -->
+      <div id="card" class="card" role="status" hidden>
+        <h2 id="card-title" class="card-title"></h2>
+        <p id="card-text" class="card-text"></p>
+        <button id="card-btn" class="main-btn"></button>
+        <div id="card-links" class="card-links"></div>
+        <div id="card-soon" class="card-soon" hidden>
+          <span><strong>Extension Pro</strong><br>1,500 profiles a month. $7/month billed yearly, or $9 monthly.</span>
+          <span class="badge">Coming soon</span>
         </div>
       </div>
+
+      <!-- No account, no card open -->
+      <p id="login-row" class="login-row" hidden>
+        Already have an account? <button id="login-link" class="link">Log in</button>
+      </p>
 
       <!-- Credits: always visible -->
-      <div class="metric-item credits-footer">
-        <span class="metric-label">Remaining Credits</span>
-        <div class="credits">
-          <span class="metric-value highlight" id="remaining-credits"></span>
-          <span class="metric-separator separator-green" id="credits-separator">/</span>
-          <span class="metric-value highlight" id="total-credits"></span>
+      <div class="credits-footer">
+        <div class="credits-row">
+          <span class="metric-label">Remaining Credits</span>
+          <span class="metric-value" id="credits">–</span>
+        </div>
+        <button id="credits-action" class="link credits-action" hidden></button>
+        <div id="account-row" class="account-row" hidden>
+          <span class="account-text" id="account-email"></span>
+          <button id="disconnect-btn" class="link muted" title="Disconnect this extension from Instroom">Disconnect</button>
         </div>
       </div>
-      <button id="credits-action" class="fetch-btn credits-action" style="display: none;"></button>
     </div>
 
     <script src="instroom.js"></script>
-
   </body>
 </html>

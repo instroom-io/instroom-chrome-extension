@@ -119,6 +119,7 @@ async function handleProfileRequest(request, tabId) {
     sendToTab(tabId, {
       message: outOfCredits ? "usage_limit_reached" : errorMessage,
       requestedUsername: username,
+      code,
       error: error || "Couldn't check this profile. Please try again.",
     });
     return { error: code || "lookup_failed" };
@@ -282,12 +283,19 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 // through externally_connectable (see manifest.json). The token identifies the
 // PERSON; which workspace they may add to is checked by the app on every call.
 
-// Origins allowed to hand us a token. Must match manifest
-// externally_connectable.matches and host_permissions.
+// Origins the extension calls. Must match manifest host_permissions.
 const APP_ORIGINS = ["https://instroom.io", "https://staging-instroom.vercel.app", "http://localhost:3000"];
 // Where the extension goes until it is connected. To test on staging, change
 // this to the staging origin above; build-live.mjs always packs instroom.io.
 const DEFAULT_APP_ORIGIN = "https://instroom.io";
+// The app's own address after its move (INS-166). It may hand us a token, but
+// calls and links keep going to instroom.io: /api answers there too, and pages
+// redirect. Calling it directly would need a new host permission, and Chrome
+// can disable the extension for everyone until they accept that.
+const MOVED_APP_ORIGIN = "https://app.instroom.io";
+const MOVED_APP_CALLS = "https://instroom.io";
+// Origins allowed to hand us a token. Must match manifest externally_connectable.matches.
+const CONNECT_ORIGINS = [...APP_ORIGINS, MOVED_APP_ORIGIN];
 const AUTH_KEY = "instroomAuth";
 
 async function getAuth() {
@@ -318,6 +326,8 @@ async function appFetch(path, options = {}) {
     const res = await fetch(`${appOrigin(auth)}${path}`, {
       ...init,
       signal: controller.signal,
+      // The server's cookie outlives an uninstall, so reinstalling can't restart the free credits.
+      credentials: anonymous ? "include" : "omit",
       headers: {
         ...(init.headers || {}),
         ...(anonymous ? { "X-Instroom-Install": await getInstallId() } : {}),
@@ -335,10 +345,39 @@ async function appFetch(path, options = {}) {
   }
 }
 
+// Pages the sidebar may open.
+const APP_PAGES = [
+  "/signup?next=/extension/connect",
+  "/extension/connect",
+  "/extension/pro",
+  "/pricing",
+  "/onboarding",
+  "/dashboard/settings/billing",
+];
+
+// Signing up or in brings the user back to the profile they came from.
+const RETURN_KEY = "returnToTab";
+const RETURN_MS = 60 * 60 * 1000;
+
+async function openAppPage(path, fromTab) {
+  if (fromTab && path.endsWith("/extension/connect")) {
+    await chrome.storage.session.set({ [RETURN_KEY]: { tabId: fromTab.id, at: Date.now() } });
+  }
+  await chrome.tabs.create({ url: appOrigin(await getAuth()) + path });
+}
+
+async function returnToProfile() {
+  const { [RETURN_KEY]: from } = await chrome.storage.session.get(RETURN_KEY);
+  await chrome.storage.session.remove(RETURN_KEY);
+  if (!from || Date.now() - from.at > RETURN_MS) return;
+  const tab = await chrome.tabs.update(from.tabId, { active: true });
+  if (tab) await chrome.windows.update(tab.windowId, { focused: true });
+}
+
 // Token hand-off from <app>/extension/connect.
 chrome.runtime.onMessageExternal.addListener((request, sender, sendResponse) => {
   // sender.origin is set by Chrome and can't be forged by the page.
-  if (!APP_ORIGINS.includes(sender.origin)) return;
+  if (!CONNECT_ORIGINS.includes(sender.origin)) return;
   if (!request || request.type !== "instroom_connect") return;
   if (typeof request.token !== "string" || !request.token.startsWith("inst_ext_")) {
     sendResponse({ ok: false });
@@ -351,11 +390,14 @@ chrome.runtime.onMessageExternal.addListener((request, sender, sendResponse) => 
         token: request.token,
         expires_at: request.expires_at || null,
         user: request.user || null,
-        app_origin: sender.origin,
+        app_origin: sender.origin === MOVED_APP_ORIGIN ? MOVED_APP_CALLS : sender.origin,
         connected_at: new Date().toISOString(),
       },
     })
-    .then(() => sendResponse({ ok: true }))
+    .then(() => {
+      sendResponse({ ok: true });
+      returnToProfile().catch(() => {}); // the profile's tab may be closed
+    })
     .catch(() => sendResponse({ ok: false }));
   return true;
 });
@@ -382,14 +424,6 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       );
       return true;
 
-    case "instroom_connect":
-      // Dev builds can point at localhost by passing app_origin explicitly.
-      chrome.tabs.create({
-        url: `${APP_ORIGINS.includes(request.app_origin) ? request.app_origin : DEFAULT_APP_ORIGIN}/extension/connect`,
-      });
-      sendResponse({ ok: true });
-      return;
-
     case "instroom_disconnect":
       // Revoke server-side first (best effort), then forget locally either way.
       appFetch("/api/extension/me", { method: "DELETE" })
@@ -403,9 +437,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
     case "instroom_open_app":
       // Only pages this extension links to, always on the Instroom app.
-      if (["/signup?next=/extension/connect", "/extension/connect", "/extension/pro"].includes(request.path)) {
-        getAuth().then((auth) => chrome.tabs.create({ url: appOrigin(auth) + request.path }));
-      }
+      if (APP_PAGES.includes(request.path)) openAppPage(request.path, sender.tab);
       sendResponse({ ok: true });
       return;
 
