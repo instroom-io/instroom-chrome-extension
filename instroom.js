@@ -148,7 +148,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (credits.action && credits.action.path === PRO_PATH) {
       return {
         title: `You've checked ${limit} creators`,
-        text: "Pick a plan to keep going. Extension Pro is $9 a month, or $7 a month billed yearly.",
+        text: "Pick a plan to keep going. Extension Pro is $9 a month.",
         button: { text: "Get Extension Pro", path: PRO_PATH },
         links: [plans],
       };
