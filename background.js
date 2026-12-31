@@ -350,6 +350,7 @@ const APP_PAGES = [
   "/signup?next=/extension/connect",
   "/extension/connect",
   "/extension/pro",
+  "/extension/account",
   "/pricing",
   "/onboarding",
   "/dashboard/settings/billing",
