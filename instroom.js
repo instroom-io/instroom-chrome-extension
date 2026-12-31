@@ -337,6 +337,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("credits-action").addEventListener("click", () => {
     if (credits && credits.action) openApp(credits.action.path);
   });
+  $("account-btn").addEventListener("click", () => openApp("/extension/account"));
   $("disconnect-btn").addEventListener("click", () => send({ message: "instroom_disconnect" }));
 
   // Signing in happens in another tab; update as soon as the token lands (or goes).
